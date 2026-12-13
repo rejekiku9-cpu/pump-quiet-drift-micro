@@ -30,7 +30,9 @@ const MAX_REAL_SOL = 40_000_000_000n;
 const QUIET_SELL_LAMPORTS = 800_000_000n;  // slot selling above this = buying into a dump
 const RELAX_SELL_LAMPORTS = 4_000_000_000n;
 const RT_TARGET = 30;                  // round trips the pacing wants over the window
+const ENTRY_BUDGET = 40;               // hard cap on entries: every ticket pays the spread, so buy few
 const WINDOW_SECONDS = 21_600;         // the 6-hour window
+const STOP_ENTERING_PCT = 90;          // no new entries past this share of the window
 const TAKE_PROFIT_BPS = 2_500n;        // +25%
 const STOP_LOSS_BPS = 1_000n;          // -10%
 const TRAIL_ARM_BPS = 1_500n;          // arm the trail at +15%
@@ -142,6 +144,7 @@ function passesQuality(w: Watched, tier: 0 | 1 | 2, slotSell: bigint, rq: bigint
   if (w.trades < MIN_TRADES) return false;
   if (w.buyers.size < (tier === 2 ? 2 : MIN_BUYERS)) return false;
   if (rq < MIN_REAL_SOL || rq > MAX_REAL_SOL) return false;
+  if (slotSell > 8_000_000_000n) return false;
   if (tier === 0 && slotSell > QUIET_SELL_LAMPORTS) return false;
   if (tier === 1 && slotSell > RELAX_SELL_LAMPORTS) return false;
   return true;
@@ -227,19 +230,24 @@ await runBot({
       if (w !== undefined) w.retired = true;
     }
 
-    // Entries: one small stake per coin, best candidates first.
+    // Entries: one small stake per coin, best candidates first, under a hard entry budget.
     const tier = qualityTier();
     const slotSell = slotSellLamports(batch);
+    let entries = 0;
+    for (const p of state.pending.values()) if (p.order.side === 'buy') entries += 1;
+    const used = openMints.size + entries;
+    let budgetLeft = ENTRY_BUDGET > used ? ENTRY_BUDGET - used : 0;
     let free = state.freeCashLamports() - tx * BigInt(orders.length);
     let open = state.committedPositionCount();
     for (const w of watched.values()) {
-      if (orders.length >= replyCap) break;
+      if (orders.length >= replyCap || budgetLeft <= 0) break;
       if (w.entered || w.retired) continue;
       if (state.slot - w.createSlot > MAX_AGE_SLOTS) {
         w.retired = true;
         continue;
       }
       if (open >= state.hello.caps.max_open_positions) break;
+      if (firstTime !== null && nowTime - firstTime > (WINDOW_SECONDS * STOP_ENTERING_PCT) / 100) break;
       const curve = state.curves.get(w.mint);
       if (curve === undefined || curve.complete) continue;
       if (!passesQuality(w, tier, slotSell, curve.real_quote_reserves)) continue;
@@ -248,6 +256,7 @@ await runBot({
       if (amount < 10_000_000n || free < amount + tx * TX_FEE_HEADROOM) continue;
       orders.push({ side: 'buy', mint: w.mint, quote_lamports: amount, max_slippage_bps: 3_000 });
       w.entered = true;
+      budgetLeft -= 1;
       free -= amount + tx * 2n;
       open += 1;
     }
