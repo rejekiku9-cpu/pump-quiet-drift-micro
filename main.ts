@@ -164,8 +164,6 @@ function qualityTier(): 0 | 1 | 2 {
   return 2;
 }
 
-let nowSlot = -1;
-
 function entryFilter(c: Launch, tier: 0 | 1 | 2, rq: bigint, vq: bigint, vt: bigint): boolean {
   if (rq < MIN_REAL_SOL || rq > MAX_REAL_SOL) return false;
   if (c.devSold) return false;
