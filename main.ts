@@ -68,6 +68,7 @@ const tickets = new Map<Pubkey, Ticket>();
 const selling = new Set<Pubkey>();
 const openMints = new Set<Pubkey>();
 let roundTrips = 0;
+let entriesSent = 0;
 let firstTime: number | null = null;
 let nowTime = 0;
 
@@ -233,10 +234,7 @@ await runBot({
     // Entries: one small stake per coin, best candidates first, under a hard entry budget.
     const tier = qualityTier();
     const slotSell = slotSellLamports(batch);
-    let entries = 0;
-    for (const p of state.pending.values()) if (p.order.side === 'buy') entries += 1;
-    const used = openMints.size + entries;
-    let budgetLeft = ENTRY_BUDGET > used ? ENTRY_BUDGET - used : 0;
+    let budgetLeft = ENTRY_BUDGET > entriesSent ? ENTRY_BUDGET - entriesSent : 0;
     let free = state.freeCashLamports() - tx * BigInt(orders.length);
     let open = state.committedPositionCount();
     for (const w of watched.values()) {
@@ -256,6 +254,7 @@ await runBot({
       if (amount < 10_000_000n || free < amount + tx * TX_FEE_HEADROOM) continue;
       orders.push({ side: 'buy', mint: w.mint, quote_lamports: amount, max_slippage_bps: 3_000 });
       w.entered = true;
+      entriesSent += 1;
       budgetLeft -= 1;
       free -= amount + tx * 2n;
       open += 1;
